@@ -20,8 +20,15 @@ export default function DashboardLayout({
     const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
 
     useEffect(() => {
-        loadUser();
-        setIsInitialized(true);
+        let mounted = true;
+        loadUser().finally(() => {
+            if (mounted) {
+                setIsInitialized(true);
+            }
+        });
+        return () => {
+            mounted = false;
+        };
     }, [loadUser]);
 
     useEffect(() => {

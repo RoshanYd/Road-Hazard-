@@ -2,65 +2,201 @@ import axios from 'axios';
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000/api';
 
-// Create axios instance for admin
+let memoryAdminAccessToken: string | null = null;
+let memoryAdminRefreshToken: string | null = null;
+let memoryAdminCsrfToken: string | null = null;
+
+function readCookie(name: string): string | null {
+    if (typeof document === 'undefined') return null;
+    const prefix = `${name}=`;
+    const parts = document.cookie.split(';');
+    for (const part of parts) {
+        const trimmed = part.trim();
+        if (trimmed.startsWith(prefix)) {
+            return decodeURIComponent(trimmed.slice(prefix.length));
+        }
+    }
+    return null;
+}
+
+export function setAdminSessionTokens({
+    accessToken,
+    refreshToken,
+    csrfToken,
+    persistFallback = false,
+}: {
+    accessToken?: string | null;
+    refreshToken?: string | null;
+    csrfToken?: string | null;
+    persistFallback?: boolean;
+}) {
+    if (accessToken !== undefined) {
+        memoryAdminAccessToken = accessToken;
+    }
+    if (refreshToken !== undefined) {
+        memoryAdminRefreshToken = refreshToken;
+    }
+    if (csrfToken !== undefined) {
+        memoryAdminCsrfToken = csrfToken;
+    }
+
+    if (typeof window !== 'undefined') {
+        try {
+            if (accessToken) {
+                window.sessionStorage.setItem('mr_admin_access', accessToken);
+            } else if (accessToken === null) {
+                window.sessionStorage.removeItem('mr_admin_access');
+            }
+            if (persistFallback && refreshToken) {
+                window.sessionStorage.setItem('mr_admin_refresh_fallback', refreshToken);
+            } else if (refreshToken === null) {
+                window.sessionStorage.removeItem('mr_admin_refresh_fallback');
+            }
+            window.localStorage.removeItem('adminAccessToken');
+            window.localStorage.removeItem('adminRefreshToken');
+        } catch {
+            // ignore
+        }
+    }
+}
+
+export function getAdminAccessToken(): string | null {
+    if (memoryAdminAccessToken) return memoryAdminAccessToken;
+    if (typeof window !== 'undefined') {
+        try {
+            return window.sessionStorage.getItem('mr_admin_access') || window.localStorage.getItem('adminAccessToken');
+        } catch {
+            return null;
+        }
+    }
+    return null;
+}
+
+export function getAdminRefreshFallback(): string | null {
+    if (memoryAdminRefreshToken) return memoryAdminRefreshToken;
+    if (typeof window !== 'undefined') {
+        try {
+            return window.sessionStorage.getItem('mr_admin_refresh_fallback') || window.localStorage.getItem('adminRefreshToken');
+        } catch {
+            return null;
+        }
+    }
+    return null;
+}
+
+export function clearAdminSessionTokens() {
+    memoryAdminAccessToken = null;
+    memoryAdminRefreshToken = null;
+    memoryAdminCsrfToken = null;
+    if (typeof window !== 'undefined') {
+        try {
+            window.sessionStorage.removeItem('mr_admin_access');
+            window.sessionStorage.removeItem('mr_admin_refresh_fallback');
+            window.sessionStorage.removeItem('mr_admin_user');
+            window.localStorage.removeItem('adminAccessToken');
+            window.localStorage.removeItem('adminRefreshToken');
+            window.localStorage.removeItem('adminUser');
+        } catch {
+            // ignore
+        }
+    }
+}
+
+// Create axios instance for admin with cross-browser HttpOnly cookie & Bearer support
 const api = axios.create({
     baseURL: API_URL,
+    withCredentials: true,
     headers: {
         'Content-Type': 'application/json',
+        'X-Requested-With': 'XMLHttpRequest',
     },
 });
 
-// Request interceptor - attach admin token
+// Request interceptor - attach Bearer fallback + CSRF token
 api.interceptors.request.use(
     (config) => {
-        const token = localStorage.getItem('adminAccessToken');
-        if (token) {
+        const token = getAdminAccessToken();
+        if (token && !config.headers.Authorization) {
             config.headers.Authorization = `Bearer ${token}`;
+        }
+
+        const method = (config.method || 'get').toUpperCase();
+        if (method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS') {
+            const csrf = readCookie('mr_csrf_token') || memoryAdminCsrfToken;
+            if (csrf) {
+                config.headers['X-CSRF-Token'] = csrf;
+            }
+            config.headers['X-Requested-With'] = 'XMLHttpRequest';
         }
         return config;
     },
-    (error) => {
-        return Promise.reject(error);
-    }
+    (error) => Promise.reject(error)
 );
 
-// Response interceptor - handle token refresh
+// Single-flight refresh lock
+let adminRefreshPromise: Promise<string | null> | null = null;
+
+async function performAdminTokenRefresh(): Promise<string | null> {
+    const refreshToken = getAdminRefreshFallback();
+    const csrf = readCookie('mr_csrf_token') || memoryAdminCsrfToken;
+
+    const response = await axios.post(
+        `${API_URL}/admin/auth/refresh`,
+        refreshToken ? { refreshToken } : {},
+        {
+            withCredentials: true,
+            headers: {
+                'Content-Type': 'application/json',
+                'X-Requested-With': 'XMLHttpRequest',
+                ...(csrf ? { 'X-CSRF-Token': csrf } : {}),
+            },
+        }
+    );
+
+    const { accessToken, refreshToken: newRefresh, csrfToken: newCsrf } = response.data || {};
+    setAdminSessionTokens({
+        accessToken: accessToken || null,
+        refreshToken: newRefresh || null,
+        csrfToken: newCsrf || null,
+        persistFallback: Boolean(getAdminRefreshFallback() || newRefresh),
+    });
+    return accessToken || null;
+}
+
+// Response interceptor - handle single-flight token refresh
 api.interceptors.response.use(
     (response) => response,
     async (error) => {
         const originalRequest = error.config;
+        const status = error.response?.status;
+        const code = error.response?.data?.code;
+        const url = originalRequest?.url || '';
 
-        // If error is 401 and we haven't retried yet
-        if (error.response?.status === 401 && !originalRequest._retry) {
+        const isAuthEndpoint =
+            url.includes('/admin/auth/login') ||
+            url.includes('/admin/auth/refresh');
+
+        if (status === 401 && !originalRequest._retry && !isAuthEndpoint && (code === 'TOKEN_EXPIRED' || getAdminRefreshFallback())) {
             originalRequest._retry = true;
 
-            // Check if it's a token expiration
-            if (error.response?.data?.code === 'TOKEN_EXPIRED') {
-                try {
-                    const refreshToken = localStorage.getItem('adminRefreshToken');
-                    if (!refreshToken) {
-                        throw new Error('No refresh token');
-                    }
-
-                    // Refresh the admin token
-                    const response = await axios.post(`${API_URL}/admin/auth/refresh`, {
-                        refreshToken,
+            try {
+                if (!adminRefreshPromise) {
+                    adminRefreshPromise = performAdminTokenRefresh().finally(() => {
+                        adminRefreshPromise = null;
                     });
-
-                    const { accessToken } = response.data;
-                    localStorage.setItem('adminAccessToken', accessToken);
-
-                    // Retry original request with new token
-                    originalRequest.headers.Authorization = `Bearer ${accessToken}`;
-                    return api(originalRequest);
-                } catch (refreshError) {
-                    // Refresh failed, clear tokens and redirect to login
-                    localStorage.removeItem('adminAccessToken');
-                    localStorage.removeItem('adminRefreshToken');
-                    localStorage.removeItem('adminUser');
-                    window.location.href = '/login';
-                    return Promise.reject(refreshError);
                 }
+
+                const newAccessToken = await adminRefreshPromise;
+                if (newAccessToken) {
+                    originalRequest.headers.Authorization = `Bearer ${newAccessToken}`;
+                }
+                return api(originalRequest);
+            } catch (refreshError) {
+                clearAdminSessionTokens();
+                if (typeof window !== 'undefined' && !window.location.pathname.startsWith('/login')) {
+                    window.location.href = '/login';
+                }
+                return Promise.reject(refreshError);
             }
         }
 
@@ -71,7 +207,9 @@ api.interceptors.response.use(
 // Admin API methods
 export const adminAuthAPI = {
     login: (data: any) => api.post('/admin/auth/login', data),
-    logout: (refreshToken: string) => api.post('/admin/auth/logout', { refreshToken }),
+    me: () => api.get('/admin/auth/me'),
+    logout: (refreshToken?: string | null) => api.post('/admin/auth/logout', refreshToken ? { refreshToken } : {}),
+    logoutAll: () => api.post('/admin/auth/logout-all'),
 };
 
 export const adminDashboardAPI = {

@@ -22,7 +22,6 @@ export default function AdminForgotPasswordPage() {
     const [isLoading, setIsLoading] = useState(false);
     const [serverError, setServerError] = useState('');
     const [fieldErrors, setFieldErrors] = useState<any>({});
-    const [mockOtp, setMockOtp] = useState('');
 
     const getPasswordStrength = (pwd: string) => {
         let score = 0;
@@ -62,7 +61,6 @@ export default function AdminForgotPasswordPage() {
             const data = await res.json();
 
             if (data.success) {
-                setMockOtp(data.resetToken || '');
                 setStep('otp');
             } else {
                 setServerError(data.message || 'Something went wrong. Please try again.');
@@ -224,16 +222,6 @@ export default function AdminForgotPasswordPage() {
                         <div className="p-3 bg-danger-50 dark:bg-danger-900/30 border border-danger-200 dark:border-danger-800 rounded-lg text-danger-700 dark:text-danger-300 text-xs flex items-center gap-2">
                             <span>⚠️</span>
                             <span>{serverError}</span>
-                        </div>
-                    )}
-
-                    {/* Simulation note for testing */}
-                    {mockOtp && step === 'otp' && (
-                        <div className="p-3 bg-primary-50 dark:bg-primary-900/40 border border-primary-200 dark:border-primary-800 rounded-lg text-primary-800 dark:text-primary-200 text-xs">
-                            <span className="font-bold">Admin Verification OTP:</span>{' '}
-                            <code className="bg-white dark:bg-gov-900 px-2 py-0.5 rounded font-mono text-sm font-black text-accent-600">
-                                {mockOtp}
-                            </code>
                         </div>
                     )}
 

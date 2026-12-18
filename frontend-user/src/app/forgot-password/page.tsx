@@ -1,30 +1,36 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, useEffect, Suspense } from 'react';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { motion, AnimatePresence } from 'framer-motion';
+import { getSupabaseClient } from '../../lib/supabase';
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000/api';
 
 type Step = 'email' | 'otp' | 'password' | 'success';
 
-export default function ForgotPasswordPage() {
+function ForgotPasswordContent() {
     const router = useRouter();
-    
+    const searchParams = useSearchParams();
+    const isSupabaseRecovery = searchParams.get('mode') === 'recovery';
+
     // State
-    const [step, setStep] = useState<Step>('email');
+    const [step, setStep] = useState<Step>(isSupabaseRecovery ? 'password' : 'email');
     const [email, setEmail] = useState('');
     const [otp, setOtp] = useState('');
     const [password, setPassword] = useState('');
     const [confirmPassword, setConfirmPassword] = useState('');
-    
+
     const [isLoading, setIsLoading] = useState(false);
     const [serverError, setServerError] = useState('');
     const [fieldErrors, setFieldErrors] = useState<any>({});
-    
-    // Testing only: remove in production
-    const [mockOtp, setMockOtp] = useState('');
+
+    useEffect(() => {
+        if (isSupabaseRecovery) {
+            setStep('password');
+        }
+    }, [isSupabaseRecovery]);
 
     // --- Helpers ---
     const getPasswordStrength = (pwd: string) => {
@@ -61,7 +67,6 @@ export default function ForgotPasswordPage() {
             const data = await res.json();
 
             if (data.success) {
-                setMockOtp(data.resetToken || ''); // For testing without email server
                 setStep('otp');
             } else {
                 setServerError(data.message || 'Something went wrong. Please try again.');
@@ -119,6 +124,22 @@ export default function ForgotPasswordPage() {
 
         setIsLoading(true);
         try {
+            if (isSupabaseRecovery) {
+                const supabase = getSupabaseClient();
+                if (!supabase) {
+                    setServerError('Supabase Auth is not configured.');
+                    return;
+                }
+                const { error } = await supabase.auth.updateUser({ password });
+                if (error) {
+                    setServerError(error.message || 'Failed to update password.');
+                    return;
+                }
+                setStep('success');
+                setTimeout(() => router.push('/login'), 3000);
+                return;
+            }
+
             const res = await fetch(`${API_BASE}/auth/reset-password`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
@@ -203,15 +224,8 @@ export default function ForgotPasswordPage() {
                                         </div>
                                         <h1 className="text-2xl font-extrabold text-gov-900 dark:text-white">Enter OTP</h1>
                                         <p className="mt-2 text-sm text-gov-600 dark:text-gov-400">
-                                            We sent a 6-digit code to <strong>{email}</strong>
+                                            If an account exists for <strong>{email}</strong>, we sent a 6-digit verification code to your email.
                                         </p>
-                                        
-                                        {/* REMOVE IN PRODUCTION - FOR TESTING ONLY */}
-                                        {mockOtp && (
-                                            <div className="mt-3 p-2 bg-yellow-100 dark:bg-yellow-900/40 text-yellow-800 dark:text-yellow-200 text-xs rounded border border-yellow-300 dark:border-yellow-700 font-mono">
-                                                Test Mode OTP: {mockOtp}
-                                            </div>
-                                        )}
                                     </div>
                                     <form onSubmit={handleVerifyOtp} className="space-y-5">
                                         <div>
@@ -317,6 +331,20 @@ export default function ForgotPasswordPage() {
                 </p>
             </motion.div>
         </div>
+    );
+}
+
+export default function ForgotPasswordPage() {
+    return (
+        <Suspense
+            fallback={
+                <div className="min-h-screen flex items-center justify-center bg-gov-50 dark:bg-[#020617]">
+                    <div className="w-10 h-10 border-4 border-primary-600 border-t-transparent rounded-full animate-spin" />
+                </div>
+            }
+        >
+            <ForgotPasswordContent />
+        </Suspense>
     );
 }
 

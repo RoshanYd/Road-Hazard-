@@ -1,11 +1,49 @@
-require('dotenv').config();
+const path = require('path');
+require('dotenv').config({ path: path.resolve(__dirname, '../.env') });
+const crypto = require('crypto');
+
+// Derive deterministic fallback only from private DATABASE_URL if JWT_SECRET_* is omitted,
+// avoiding hardcoded public strings in source control.
+const fallbackEntropy = process.env.DATABASE_URL || crypto.randomBytes(32).toString('hex');
+function resolveJwtSecret(envKey, scope) {
+  const configured = process.env[envKey];
+  if (configured && configured.length >= 32) {
+    return configured;
+  }
+  if (configured) {
+    console.warn(`[SECURITY WARNING] ${envKey} is shorter than 32 characters. Please configure a strong 32+ char secret.`);
+    return configured;
+  }
+  console.warn(`[SECURITY WARNING] ${envKey} is not set. Using derived secret. Set ${envKey} in production environment.`);
+  return crypto.createHmac('sha256', fallbackEntropy).update(`margrakshak-${scope}-jwt`).digest('hex');
+}
+
+// Auto-derive Supabase project URL from DATABASE_URL (postgres.<ref>) if SUPABASE_URL isn't explicitly set
+function resolveSupabaseUrl() {
+  if (process.env.SUPABASE_URL) {
+    return process.env.SUPABASE_URL.replace(/\/+$/, '');
+  }
+  if (process.env.NEXT_PUBLIC_SUPABASE_URL) {
+    return process.env.NEXT_PUBLIC_SUPABASE_URL.replace(/\/+$/, '');
+  }
+  const dbUrl = process.env.DATABASE_URL || '';
+  const poolerMatch = dbUrl.match(/postgres\.([a-z0-9]{15,30})[:@]/i);
+  if (poolerMatch) {
+    return `https://${poolerMatch[1]}.supabase.co`;
+  }
+  const directMatch = dbUrl.match(/@db\.([a-z0-9]{15,30})\.supabase\.co/i);
+  if (directMatch) {
+    return `https://${directMatch[1]}.supabase.co`;
+  }
+  return '';
+}
 
 module.exports = {
   // Server
   NODE_ENV: process.env.NODE_ENV || 'development',
   PORT: process.env.PORT || 5000,
 
-  // Database - supports DATABASE_URL (Render.com) or individual fields
+  // Database - supports DATABASE_URL (Render.com / Supabase) or individual fields
   database: process.env.DATABASE_URL
     ? {
       connectionString: process.env.DATABASE_URL,
@@ -25,10 +63,17 @@ module.exports = {
       connectionTimeoutMillis: 2000,
     },
 
+  // Supabase Auth Configuration
+  supabase: {
+    url: resolveSupabaseUrl(),
+    anonKey: process.env.SUPABASE_ANON_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || '',
+    serviceRoleKey: process.env.SUPABASE_SERVICE_ROLE_KEY || '',
+  },
+
   // JWT Configuration
   jwt: {
-    userSecret: process.env.JWT_SECRET_USER || 'margrakshak_default_user_secret_key_2026',
-    adminSecret: process.env.JWT_SECRET_ADMIN || 'margrakshak_default_admin_secret_key_2026',
+    userSecret: resolveJwtSecret('JWT_SECRET_USER', 'user'),
+    adminSecret: resolveJwtSecret('JWT_SECRET_ADMIN', 'admin'),
     accessExpiry: process.env.JWT_ACCESS_EXPIRY || '15m',
     refreshExpiry: process.env.JWT_REFRESH_EXPIRY || '7d',
   },
@@ -37,6 +82,7 @@ module.exports = {
   frontendUrls: {
     user: process.env.USER_FRONTEND_URL || 'http://localhost:3000',
     admin: process.env.ADMIN_FRONTEND_URL || 'http://localhost:3001',
+    extraAllowedOrigins: process.env.ALLOWED_ORIGINS || '',
   },
 
   // File Upload

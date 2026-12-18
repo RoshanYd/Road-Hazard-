@@ -1,6 +1,15 @@
 import { create } from 'zustand';
-import { adminAuthAPI } from '../lib/api';
+import axios from 'axios';
+import {
+    adminAuthAPI,
+    setAdminSessionTokens,
+    getAdminAccessToken,
+    getAdminRefreshFallback,
+    clearAdminSessionTokens,
+} from '../lib/api';
 import toast from 'react-hot-toast';
+
+const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000/api';
 
 interface AdminUser {
     id: string;
@@ -12,60 +21,154 @@ interface AdminUser {
 interface AuthState {
     user: AdminUser | null;
     accessToken: string | null;
-    refreshToken: string | null;
     isLoading: boolean;
     isAuthenticated: boolean;
+    authMode: 'cookie' | 'bearer' | null;
 
     // Actions
     login: (email: string, password: string) => Promise<void>;
     logout: () => Promise<void>;
-    loadUser: () => void;
+    loadUser: () => Promise<void>;
 }
 
-export const useAuthStore = create<AuthState>((set, get) => ({
+async function finalizeAdminSession(
+    set: any,
+    {
+        admin,
+        accessToken,
+        refreshToken,
+        csrfToken,
+    }: { admin: AdminUser; accessToken: string; refreshToken?: string; csrfToken?: string }
+) {
+    setAdminSessionTokens({
+        accessToken,
+        refreshToken: refreshToken || null,
+        csrfToken: csrfToken || null,
+        persistFallback: true,
+    });
+
+    if (typeof window !== 'undefined') {
+        try {
+            window.sessionStorage.setItem('mr_admin_user', JSON.stringify(admin));
+            window.localStorage.removeItem('adminUser');
+        } catch {
+            // ignore
+        }
+    }
+
+    let cookieAccepted = false;
+    try {
+        const probe = await axios.get(`${API_URL}/admin/auth/me`, { withCredentials: true });
+        cookieAccepted = Boolean(probe.data?.success);
+    } catch {
+        cookieAccepted = false;
+    }
+
+    if (cookieAccepted) {
+        setAdminSessionTokens({
+            accessToken,
+            refreshToken: null,
+            csrfToken: csrfToken || null,
+            persistFallback: false,
+        });
+    }
+
+    set({
+        user: admin,
+        accessToken,
+        isAuthenticated: true,
+        isLoading: false,
+        authMode: cookieAccepted ? 'cookie' : 'bearer',
+    });
+}
+
+export const useAuthStore = create<AuthState>((set) => ({
     user: null,
     accessToken: null,
-    refreshToken: null,
     isLoading: false,
     isAuthenticated: false,
+    authMode: null,
 
-    loadUser: () => {
-        if (typeof window !== 'undefined') {
-            const user = localStorage.getItem('adminUser');
-            const accessToken = localStorage.getItem('adminAccessToken');
-            const refreshToken = localStorage.getItem('adminRefreshToken');
+    loadUser: async () => {
+        if (typeof window === 'undefined') return;
 
-            if (user && accessToken) {
+        try {
+            const cachedUser = window.sessionStorage.getItem('mr_admin_user');
+            const cachedAccess = getAdminAccessToken();
+            if (cachedUser && cachedAccess) {
                 set({
-                    user: JSON.parse(user),
-                    accessToken,
-                    refreshToken,
+                    user: JSON.parse(cachedUser),
+                    accessToken: cachedAccess,
                     isAuthenticated: true,
                 });
             }
+        } catch {
+            // ignore
         }
+
+        try {
+            const res = await adminAuthAPI.me();
+            if (res.data?.success && res.data?.admin) {
+                const accessToken = getAdminAccessToken();
+                try {
+                    window.sessionStorage.setItem('mr_admin_user', JSON.stringify(res.data.admin));
+                } catch {
+                    // ignore
+                }
+                set({
+                    user: res.data.admin,
+                    accessToken,
+                    isAuthenticated: true,
+                    authMode: res.data.authMode || 'cookie',
+                });
+                return;
+            }
+        } catch {
+            try {
+                const refreshFallback = getAdminRefreshFallback();
+                const refRes = await axios.post(
+                    `${API_URL}/admin/auth/refresh`,
+                    refreshFallback ? { refreshToken: refreshFallback } : {},
+                    { withCredentials: true, headers: { 'X-Requested-With': 'XMLHttpRequest' } }
+                );
+                if (refRes.data?.accessToken) {
+                    setAdminSessionTokens({
+                        accessToken: refRes.data.accessToken,
+                        refreshToken: refRes.data.refreshToken || null,
+                        csrfToken: refRes.data.csrfToken || null,
+                        persistFallback: Boolean(refreshFallback),
+                    });
+                    const meRes = await adminAuthAPI.me();
+                    if (meRes.data?.success && meRes.data?.admin) {
+                        set({
+                            user: meRes.data.admin,
+                            accessToken: refRes.data.accessToken,
+                            isAuthenticated: true,
+                            authMode: meRes.data.authMode || 'cookie',
+                        });
+                        return;
+                    }
+                }
+            } catch {
+                // fall through to clear
+            }
+        }
+
+        clearAdminSessionTokens();
+        set({
+            user: null,
+            accessToken: null,
+            isAuthenticated: false,
+            authMode: null,
+        });
     },
 
     login: async (email: string, password: string) => {
         set({ isLoading: true });
         try {
             const response = await adminAuthAPI.login({ email, password });
-            const { admin, accessToken, refreshToken } = response.data;
-
-            // Store in localStorage
-            localStorage.setItem('adminUser', JSON.stringify(admin));
-            localStorage.setItem('adminAccessToken', accessToken);
-            localStorage.setItem('adminRefreshToken', refreshToken);
-
-            set({
-                user: admin,
-                accessToken,
-                refreshToken,
-                isAuthenticated: true,
-                isLoading: false,
-            });
-
-            toast.success(`Welcome back, ${admin.name}!`);
+            await finalizeAdminSession(set, response.data);
+            toast.success(`Welcome back, ${response.data.admin.name}!`);
         } catch (error: any) {
             set({ isLoading: false });
             const message = error.response?.data?.message || 'Login failed';
@@ -75,26 +178,19 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     },
 
     logout: async () => {
-        const { refreshToken } = get();
+        const refreshFallback = getAdminRefreshFallback();
         try {
-            if (refreshToken) {
-                await adminAuthAPI.logout(refreshToken);
-            }
+            await adminAuthAPI.logout(refreshFallback);
         } catch (error) {
             console.error('Logout error:', error);
         } finally {
-            // Clear state and localStorage
-            localStorage.removeItem('adminUser');
-            localStorage.removeItem('adminAccessToken');
-            localStorage.removeItem('adminRefreshToken');
-
+            clearAdminSessionTokens();
             set({
                 user: null,
                 accessToken: null,
-                refreshToken: null,
                 isAuthenticated: false,
+                authMode: null,
             });
-
             toast.success('Logged out successfully');
         }
     },

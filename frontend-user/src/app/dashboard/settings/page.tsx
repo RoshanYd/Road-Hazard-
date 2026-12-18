@@ -3,12 +3,17 @@
 import { useState, useEffect } from 'react';
 import { motion } from 'framer-motion';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { useProximitySettings } from '../../../components/ProximityAlerts';
+import { useAuthStore } from '../../../store/authStore';
 import toast from 'react-hot-toast';
 
 export default function SettingsPage() {
+    const router = useRouter();
     const { settings, update } = useProximitySettings();
+    const { logoutAll, authMode } = useAuthStore();
     const [sensorEnabled, setSensorEnabled] = useState(false);
+    const [signingOutAll, setSigningOutAll] = useState(false);
 
     useEffect(() => {
         const saved = localStorage.getItem('MargRakshak-sensor-enabled');
@@ -158,6 +163,33 @@ export default function SettingsPage() {
                             </div>
                         </motion.div>
                     )}
+                </div>
+
+                {/* Account Security */}
+                <div className="card mb-6">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                        <div>
+                            <h2 className="text-lg font-bold dark:text-white">🔐 Account Security</h2>
+                            <p className="text-sm text-gray-500 dark:text-gray-400 mt-0.5">
+                                Session transport:{' '}
+                                <span className="font-semibold text-primary-600 dark:text-primary-400">
+                                    {authMode === 'cookie' ? 'HttpOnly Secure Cookies' : 'Encrypted Bearer Fallback'}
+                                </span>
+                            </p>
+                        </div>
+                        <button
+                            type="button"
+                            disabled={signingOutAll}
+                            onClick={async () => {
+                                setSigningOutAll(true);
+                                await logoutAll();
+                                router.push('/login');
+                            }}
+                            className="btn btn-danger text-xs sm:text-sm py-2 px-4 self-start sm:self-auto"
+                        >
+                            {signingOutAll ? 'Signing Out...' : 'Sign Out All Devices'}
+                        </button>
+                    </div>
                 </div>
 
                 {/* App Info */}

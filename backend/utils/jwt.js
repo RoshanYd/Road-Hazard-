@@ -1,6 +1,7 @@
 const jwt = require('jsonwebtoken');
 const config = require('../config/env');
 const { v4: uuidv4 } = require('uuid');
+const { COOKIE_NAMES } = require('./cookies');
 
 /**
  * Generate JWT access and refresh tokens for a user
@@ -88,9 +89,21 @@ const extractToken = (authHeader) => {
     return null;
 };
 
+/**
+ * Dual-mode token extraction: Authorization Bearer header first, then HttpOnly cookie.
+ */
+const extractTokenFromRequest = (req, type = 'user') => {
+    const headerToken = extractToken(req.headers?.authorization);
+    if (headerToken) return headerToken;
+
+    const cookieName = type === 'admin' ? COOKIE_NAMES.admin.access : COOKIE_NAMES.user.access;
+    return req.cookies?.[cookieName] || null;
+};
+
 module.exports = {
     generateUserTokens,
     generateAdminTokens,
     verifyToken,
     extractToken,
+    extractTokenFromRequest,
 };

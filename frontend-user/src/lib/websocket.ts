@@ -2,11 +2,13 @@
 
 import { useEffect, useRef, useState, useCallback } from 'react';
 import { useAuthStore } from '../store/authStore';
+import { getClientAccessToken } from './api';
 
 export type WSEventType = 'STATUS_UPDATE' | 'ADMIN_RESPONSE' | 'NOTE_ADDED' | 'SENSOR_ALERT' | 'PROXIMITY_ALERT';
+type WSControlEventType = 'AUTH_SUCCESS' | 'AUTH_ERROR' | 'CONNECTED' | 'PONG';
 
 export interface WSEvent {
-    type: WSEventType;
+    type: WSEventType | WSControlEventType;
     reportId?: string;
     message?: string;
     timestamp?: string;
@@ -41,7 +43,7 @@ function getWebSocketUrl(): string {
 const WS_URL = getWebSocketUrl();
 
 export function useWebSocket(): UseWebSocketReturn {
-    const { user } = useAuthStore();
+    const { user, accessToken } = useAuthStore();
     const wsRef = useRef<WebSocket | null>(null);
     const handlersRef = useRef<Map<WSEventType, Set<EventHandler>>>(new Map());
     const reconnectTimeoutRef = useRef<NodeJS.Timeout | null>(null);
@@ -50,10 +52,9 @@ export function useWebSocket(): UseWebSocketReturn {
     const [isAuthenticated, setIsAuthenticated] = useState(false);
 
     const connect = useCallback(() => {
-        if (!user || typeof window === 'undefined') return;
+        if (!user || typeof window === 'undefined' || !WS_URL) return;
 
-        const token = localStorage.getItem('token');
-        if (!token) return;
+        const token = accessToken || getClientAccessToken();
 
         try {
             const ws = new WebSocket(WS_URL);
@@ -63,8 +64,10 @@ export function useWebSocket(): UseWebSocketReturn {
             ws.onopen = () => {
                 setConnectionState('connected');
                 reconnectAttemptRef.current = 0;
-                // Authenticate immediately
-                ws.send(JSON.stringify({ type: 'AUTH', token }));
+                // Authenticate explicitly via token message (handshake HttpOnly cookie also auto-authenticates when permitted)
+                if (token) {
+                    ws.send(JSON.stringify({ type: 'AUTH', token }));
+                }
             };
 
             ws.onmessage = (event) => {
@@ -73,7 +76,6 @@ export function useWebSocket(): UseWebSocketReturn {
 
                     if (data.type === 'AUTH_SUCCESS') {
                         setIsAuthenticated(true);
-                        console.log('🔌 WebSocket authenticated');
                         return;
                     }
 
@@ -85,12 +87,11 @@ export function useWebSocket(): UseWebSocketReturn {
 
                     if (data.type === 'CONNECTED' || data.type === 'PONG') return;
 
-                    // Dispatch event to registered handlers
                     const handlers = handlersRef.current.get(data.type as WSEventType);
                     if (handlers) {
                         handlers.forEach(handler => handler(data));
                     }
-                } catch (e) {
+                } catch {
                     // Ignore parse errors
                 }
             };
@@ -100,7 +101,6 @@ export function useWebSocket(): UseWebSocketReturn {
                 setIsAuthenticated(false);
                 wsRef.current = null;
 
-                // Auto-reconnect with exponential backoff
                 const attempt = reconnectAttemptRef.current;
                 if (attempt < 10) {
                     const delay = Math.min(1000 * Math.pow(2, attempt), 30000);
@@ -111,12 +111,12 @@ export function useWebSocket(): UseWebSocketReturn {
             };
 
             ws.onerror = () => {
-                // onclose will fire after onerror, let it handle reconnect
+                // onclose handles reconnect cleanly
             };
-        } catch (e) {
+        } catch {
             setConnectionState('disconnected');
         }
-    }, [user]);
+    }, [user, accessToken]);
 
     useEffect(() => {
         connect();
@@ -138,7 +138,6 @@ export function useWebSocket(): UseWebSocketReturn {
         }
         handlersRef.current.get(type)!.add(handler);
 
-        // Return unsubscribe function
         return () => {
             handlersRef.current.get(type)?.delete(handler);
         };

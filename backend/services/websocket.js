@@ -1,28 +1,82 @@
 const WebSocket = require('ws');
 const jwt = require('jsonwebtoken');
 const config = require('../config/env');
+const db = require('../config/database');
+const { COOKIE_NAMES } = require('../utils/cookies');
+const { isSupabaseAuthEnabled, verifySupabaseAccessToken, syncSupabaseUserToDb } = require('../config/supabase');
+
+function parseCookies(cookieHeader) {
+    const cookies = {};
+    if (!cookieHeader || typeof cookieHeader !== 'string') return cookies;
+    cookieHeader.split(';').forEach((part) => {
+        const idx = part.indexOf('=');
+        if (idx > 0) {
+            const key = part.slice(0, idx).trim();
+            const val = decodeURIComponent(part.slice(idx + 1).trim());
+            cookies[key] = val;
+        }
+    });
+    return cookies;
+}
 
 class WebSocketService {
     constructor() {
         this.wss = null;
-        // Map<userId, Set<WebSocket>>
-        this.userConnections = new Map();
+        this.userConnections = new Map(); // userId -> Set<WebSocket>
     }
 
     /**
      * Attach WebSocket server to an existing HTTP server
+     * @param {http.Server} server
      */
-    attach(httpServer) {
-        this.wss = new WebSocket.Server({ server: httpServer, path: '/ws' });
+    attach(server) {
+        this.wss = new WebSocket.Server({ server, path: '/ws' });
 
         this.wss.on('connection', (ws, req) => {
-            this._handleConnection(ws, req);
+            ws.isAlive = true;
+            ws.userId = null;
+
+            ws.on('pong', () => {
+                ws.isAlive = true;
+            });
+
+            // Auto-authenticate from HttpOnly cookie on upgrade handshake if present
+            const cookies = parseCookies(req?.headers?.cookie);
+            const cookieToken = cookies[COOKIE_NAMES.user.access];
+            if (cookieToken) {
+                this._authenticate(ws, cookieToken, { silentOnFail: true });
+            }
+
+            ws.on('message', (data) => {
+                try {
+                    const message = JSON.parse(data.toString());
+                    this._handleMessage(ws, message);
+                } catch (e) {
+                    ws.send(JSON.stringify({ type: 'ERROR', message: 'Invalid JSON message' }));
+                }
+            });
+
+            ws.on('close', () => {
+                this._removeConnection(ws);
+            });
+
+            ws.on('error', () => {
+                this._removeConnection(ws);
+            });
+
+            // Send welcome message
+            ws.send(JSON.stringify({
+                type: 'CONNECTED',
+                message: 'Connected to MargRakshak real-time server. Send AUTH message to authenticate.',
+                timestamp: new Date().toISOString(),
+            }));
         });
 
-        // Heartbeat every 30 seconds
+        // Heartbeat ping every 30s to clean up dead connections
         this._heartbeatInterval = setInterval(() => {
+            if (!this.wss) return;
             this.wss.clients.forEach((ws) => {
-                if (ws.isAlive === false) {
+                if (!ws.isAlive) {
                     this._removeConnection(ws);
                     return ws.terminate();
                 }
@@ -31,43 +85,7 @@ class WebSocketService {
             });
         }, 30000);
 
-        console.log('✓ WebSocket server attached (path: /ws)');
-    }
-
-    /**
-     * Handle new WebSocket connection
-     */
-    _handleConnection(ws, req) {
-        ws.isAlive = true;
-        ws.userId = null;
-
-        ws.on('pong', () => {
-            ws.isAlive = true;
-        });
-
-        ws.on('message', (data) => {
-            try {
-                const message = JSON.parse(data.toString());
-                this._handleMessage(ws, message);
-            } catch (e) {
-                ws.send(JSON.stringify({ type: 'ERROR', message: 'Invalid message format' }));
-            }
-        });
-
-        ws.on('close', () => {
-            this._removeConnection(ws);
-        });
-
-        ws.on('error', () => {
-            this._removeConnection(ws);
-        });
-
-        // Send welcome message
-        ws.send(JSON.stringify({
-            type: 'CONNECTED',
-            message: 'Connected to MargRakshak real-time server. Send AUTH message to authenticate.',
-            timestamp: new Date().toISOString(),
-        }));
+        console.log('✓ WebSocket server attached at /ws');
     }
 
     /**
@@ -87,34 +105,63 @@ class WebSocketService {
     }
 
     /**
-     * Authenticate WebSocket connection with JWT
+     * Authenticate WebSocket connection with backend JWT or Supabase Auth token
      */
-    _authenticate(ws, token) {
+    async _authenticate(ws, token, { silentOnFail = false } = {}) {
         if (!token) {
-            ws.send(JSON.stringify({ type: 'AUTH_ERROR', message: 'Token required' }));
+            if (!silentOnFail) {
+                ws.send(JSON.stringify({ type: 'AUTH_ERROR', message: 'Token required' }));
+            }
             return;
         }
 
         try {
-            const decoded = jwt.verify(token, config.jwt.userSecret);
-            ws.userId = decoded.userId || decoded.id;
+            let userId = null;
 
-            // Add to user connections map
+            try {
+                const decoded = jwt.verify(token, config.jwt.userSecret);
+                if (decoded.type !== 'user') throw new Error('Invalid token type');
+
+                const res = await db.query('SELECT id, status FROM users WHERE id = $1', [decoded.userId]);
+                if (res.rows.length > 0 && res.rows[0].status === 'active') {
+                    userId = res.rows[0].id;
+                }
+            } catch (_) {
+                if (isSupabaseAuthEnabled()) {
+                    const sbUser = await verifySupabaseAccessToken(token);
+                    if (sbUser) {
+                        const synced = await syncSupabaseUserToDb(sbUser);
+                        userId = synced.id;
+                    }
+                }
+            }
+
+            if (!userId) {
+                if (!silentOnFail) {
+                    ws.send(JSON.stringify({ type: 'AUTH_ERROR', message: 'Invalid or expired token' }));
+                }
+                return;
+            }
+
+            ws.userId = String(userId);
+
             if (!this.userConnections.has(ws.userId)) {
                 this.userConnections.set(ws.userId, new Set());
             }
             this.userConnections.get(ws.userId).add(ws);
 
-            ws.send(JSON.stringify({
-                type: 'AUTH_SUCCESS',
-                userId: ws.userId,
-                message: 'Authenticated. You will receive real-time updates.',
-                timestamp: new Date().toISOString(),
-            }));
-
-            console.log(`WebSocket: User ${ws.userId} authenticated (${this.userConnections.get(ws.userId).size} connections)`);
+            if (ws.readyState === WebSocket.OPEN) {
+                ws.send(JSON.stringify({
+                    type: 'AUTH_SUCCESS',
+                    userId: ws.userId,
+                    message: 'Authenticated. You will receive real-time updates.',
+                    timestamp: new Date().toISOString(),
+                }));
+            }
         } catch (e) {
-            ws.send(JSON.stringify({ type: 'AUTH_ERROR', message: 'Invalid or expired token' }));
+            if (!silentOnFail && ws.readyState === WebSocket.OPEN) {
+                ws.send(JSON.stringify({ type: 'AUTH_ERROR', message: 'Invalid or expired token' }));
+            }
         }
     }
 
@@ -167,9 +214,6 @@ class WebSocketService {
         });
     }
 
-    /**
-     * Get connection stats
-     */
     getStats() {
         return {
             totalConnections: this.wss ? this.wss.clients.size : 0,
@@ -177,9 +221,6 @@ class WebSocketService {
         };
     }
 
-    /**
-     * Shutdown
-     */
     shutdown() {
         if (this._heartbeatInterval) {
             clearInterval(this._heartbeatInterval);
@@ -190,6 +231,5 @@ class WebSocketService {
     }
 }
 
-// Singleton
 const wsService = new WebSocketService();
 module.exports = wsService;

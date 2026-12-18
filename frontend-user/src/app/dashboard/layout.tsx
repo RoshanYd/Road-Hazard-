@@ -20,12 +20,19 @@ export default function DashboardLayout({
     const [isInitialized, setIsInitialized] = useState(false);
 
     useEffect(() => {
-        loadUser();
-        setIsInitialized(true);
+        let mounted = true;
+        loadUser().finally(() => {
+            if (mounted) {
+                setIsInitialized(true);
+            }
+        });
+        return () => {
+            mounted = false;
+        };
     }, [loadUser]);
 
     useEffect(() => {
-        // Only redirect after we've checked localStorage
+        // Redirect only after session hydration (cookie / Bearer / Supabase) completes
         if (isInitialized && !isAuthenticated) {
             router.push('/login');
         }
