@@ -79,6 +79,7 @@ router.post('/register', validate(userRegistrationSchema), async (req, res) => {
         if (existingUser.rows.length > 0) {
             return res.status(400).json({
                 success: false,
+                field: 'email',
                 message: 'An account with this email already exists. Please sign in.',
             });
         }
@@ -89,6 +90,7 @@ router.post('/register', validate(userRegistrationSchema), async (req, res) => {
             if (existingPhone.rows.length > 0) {
                 return res.status(400).json({
                     success: false,
+                    field: 'phone',
                     message: 'An account with this phone number already exists.',
                 });
             }
@@ -105,14 +107,23 @@ router.post('/register', validate(userRegistrationSchema), async (req, res) => {
             });
 
             if (error) {
-                const status = error.message?.toLowerCase().includes('already') ? 400 : 500;
-                return res.status(status).json({
+                const msg = error.message || 'Registration failed';
+                const lower = msg.toLowerCase();
+                const isDup = lower.includes('already') || lower.includes('exists') || lower.includes('registered');
+                return res.status(isDup ? 400 : 500).json({
                     success: false,
-                    message: error.message || 'Registration failed',
+                    ...(isDup ? { field: lower.includes('phone') ? 'phone' : 'email' } : {}),
+                    message: msg,
                 });
             }
 
-            user = await syncSupabaseUserToDb(data.user, { name, phone });
+            try {
+                user = await syncSupabaseUserToDb(data.user, { name, phone });
+            } catch (syncErr) {
+                // Roll back newly created Supabase Auth user if local DB insert fails
+                await supabaseAdmin.auth.admin.deleteUser(data.user.id).catch(() => {});
+                throw syncErr;
+            }
         } else if (isSupabaseAuthEnabled() && supabasePublic) {
             const { data, error } = await supabasePublic.auth.signUp({
                 email,

@@ -50,6 +50,7 @@ export default function RegisterPage() {
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
         setServerError('');
+        setErrors({});
         const newErrors = validate();
         if (Object.keys(newErrors).length > 0) {
             setErrors(newErrors);
@@ -70,9 +71,17 @@ export default function RegisterPage() {
             }
         } catch (error: any) {
             setIsNavigating(false);
-            const msg = error.response?.data?.message || error.response?.data?.errors?.[0]?.message || '';
-            if (msg.toLowerCase().includes('already exists') || msg.toLowerCase().includes('duplicate')) {
-                setErrors({ email: 'An account with this email already exists' });
+            const data = error.response?.data || {};
+            const msg = data.message || data.errors?.[0]?.message || '';
+            const lower = msg.toLowerCase();
+            const field = data.field;
+
+            if (field === 'phone' || lower.includes('phone') || lower.includes('mobile')) {
+                setErrors({ phone: msg || 'An account with this mobile number already exists.' });
+            } else if (field === 'email' || lower.includes('email')) {
+                setErrors({ email: msg || 'An account with this email already exists.' });
+            } else if (lower.includes('already exists') || lower.includes('duplicate')) {
+                setServerError(msg);
             } else if (msg) {
                 setServerError(msg);
             }
@@ -178,7 +187,7 @@ export default function RegisterPage() {
                                         value={formData.password}
                                         onChange={handleChange}
                                         className={`input pr-12 ${errors.password ? 'input-error' : ''}`}
-                                        placeholder="Min 6 characters"
+                                        placeholder="Min 8 chars (Aa1@)"
                                     />
                                     <button type="button" onClick={() => setShowPassword(!showPassword)} className="absolute inset-y-0 right-0 flex items-center pr-3 text-gov-500 hover:text-gov-700 dark:hover:text-gov-300">
                                         {showPassword ? 'Hide' : 'Show'}
