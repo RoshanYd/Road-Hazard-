@@ -67,6 +67,22 @@ async function handleForgotPassword(req, res, roleType) {
         // If citizen email delivery isn't configured locally, try Supabase's built-in recovery email
         const emailConfigured = Boolean(config.email.user && config.email.password);
         if (roleType === 'user' && !emailConfigured && isSupabaseAuthEnabled() && supabasePublic) {
+            // Ensure legacy citizen exists in Supabase auth.users before requesting recovery email
+            if (!account.supabase_uid && isSupabaseAdminEnabled()) {
+                const tempPwd = crypto.randomBytes(24).toString('hex') + 'Aa1!';
+                const { data: sbCreated } = await supabaseAdmin.auth.admin.createUser({
+                    email: normalizedEmail,
+                    password: tempPwd,
+                    email_confirm: true,
+                    user_metadata: { name: account.name, full_name: account.name },
+                }).catch(() => ({ data: null }));
+                if (sbCreated?.user?.id) {
+                    await db.query(
+                        'UPDATE users SET supabase_uid = $1, email_verified = true WHERE id = $2',
+                        [sbCreated.user.id, account.id]
+                    ).catch(() => {});
+                }
+            }
             const redirectBase = (req.headers.origin || config.frontendUrls.user || 'http://localhost:3000').replace(/\/+$/, '');
             await supabasePublic.auth.resetPasswordForEmail(normalizedEmail, {
                 redirectTo: `${redirectBase}/auth/callback?next=/forgot-password`,

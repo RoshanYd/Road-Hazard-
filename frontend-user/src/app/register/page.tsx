@@ -6,10 +6,11 @@ import Link from 'next/link';
 import { motion } from 'framer-motion';
 import { useAuthStore } from '../../store/authStore';
 import ThemeToggle from '../../components/ThemeToggle';
+import GoogleSignInButton from '../../components/GoogleSignInButton';
 
 export default function RegisterPage() {
     const router = useRouter();
-    const { register, login, isLoading } = useAuthStore();
+    const { register, login, loginWithGoogle, isLoading } = useAuthStore();
 
     const [formData, setFormData] = useState({
         name: '',
@@ -23,6 +24,7 @@ export default function RegisterPage() {
     const [showPassword, setShowPassword] = useState(false);
     const [success, setSuccess] = useState(false);
     const [isNavigating, setIsNavigating] = useState(false);
+    const [existingAccountPrompt, setExistingAccountPrompt] = useState(false);
 
     const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
         setFormData({ ...formData, [e.target.name]: e.target.value });
@@ -51,6 +53,7 @@ export default function RegisterPage() {
         e.preventDefault();
         setServerError('');
         setErrors({});
+        setExistingAccountPrompt(false);
         const newErrors = validate();
         if (Object.keys(newErrors).length > 0) {
             setErrors(newErrors);
@@ -80,11 +83,22 @@ export default function RegisterPage() {
                 setErrors({ phone: msg || 'An account with this mobile number already exists.' });
             } else if (field === 'email' || lower.includes('email')) {
                 setErrors({ email: msg || 'An account with this email already exists.' });
+                setExistingAccountPrompt(true);
             } else if (lower.includes('already exists') || lower.includes('duplicate')) {
                 setServerError(msg);
             } else if (msg) {
                 setServerError(msg);
             }
+        }
+    };
+
+    const handleGoogleSuccess = async (credential: string) => {
+        try {
+            await loginWithGoogle(credential);
+            setIsNavigating(true);
+            router.push('/dashboard');
+        } catch {
+            setIsNavigating(false);
         }
     };
 
@@ -137,10 +151,11 @@ export default function RegisterPage() {
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                             {/* Name */}
                             <div className="md:col-span-2">
-                                <label className="block text-sm font-medium text-gov-700 dark:text-gov-300 mb-1">Full Name (As per Aadhaar/ID)</label>
+                                <label className="block text-sm font-medium text-gov-700 dark:text-gov-300 mb-1">Full Name</label>
                                 <input
                                     name="name"
                                     type="text"
+                                    autoComplete="name"
                                     value={formData.name}
                                     onChange={handleChange}
                                     className={`input ${errors.name ? 'input-error' : ''}`}
@@ -155,12 +170,21 @@ export default function RegisterPage() {
                                 <input
                                     name="email"
                                     type="email"
+                                    autoComplete="email"
                                     value={formData.email}
                                     onChange={handleChange}
                                     className={`input ${errors.email ? 'input-error' : ''}`}
                                     placeholder="your@email.com"
                                 />
                                 {errors.email && <p className="mt-1 text-sm text-danger-600 dark:text-danger-400">{errors.email}</p>}
+                                {existingAccountPrompt && (
+                                    <p className="mt-1 text-xs text-primary-700 dark:text-primary-400">
+                                        Already have an account?{' '}
+                                        <Link href="/login" className="font-semibold underline">
+                                            Sign in or Continue with Google →
+                                        </Link>
+                                    </p>
+                                )}
                             </div>
 
                             {/* Phone */}
@@ -212,7 +236,7 @@ export default function RegisterPage() {
                         </div>
 
                         <div className="bg-primary-50 dark:bg-primary-900/30 p-4 rounded-lg border border-primary-100 dark:border-primary-800/50 text-sm text-primary-800 dark:text-primary-300">
-                            By registering, you agree to the Government's Terms of Service and Privacy Policy for the Road Hazard Reporting Portal.
+                            By registering, you agree to the MargRakshak Terms of Service and Privacy Policy for civic road hazard reporting.
                         </div>
 
                         <button
@@ -229,6 +253,24 @@ export default function RegisterPage() {
                                 'Register as Citizen'
                             )}
                         </button>
+
+                        {/* Divider */}
+                        <div className="relative my-2">
+                            <div className="absolute inset-0 flex items-center">
+                                <div className="w-full border-t border-gov-200 dark:border-gov-800" />
+                            </div>
+                            <div className="relative flex justify-center text-xs uppercase">
+                                <span className="bg-white dark:bg-[#0f172a] px-3 text-gov-400 dark:text-gov-500 font-medium tracking-wider">
+                                    Or
+                                </span>
+                            </div>
+                        </div>
+
+                        {/* Quick Google Sign-Up / Sign-In */}
+                        <GoogleSignInButton
+                            onSuccess={handleGoogleSuccess}
+                            disabled={isLoading || isNavigating}
+                        />
 
                         <div className="text-center">
                             <p className="text-sm text-gov-600 dark:text-gov-400">

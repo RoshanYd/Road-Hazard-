@@ -327,7 +327,7 @@ function ForgotPasswordContent() {
                     </div>
                 </div>
                 <p className="text-center text-xs text-gov-400 mt-6">
-                    🇮🇳 Ministry of Road Transport & Highways
+                    🇮🇳 MargRakshak Civic Road Safety Platform
                 </p>
             </motion.div>
         </div>

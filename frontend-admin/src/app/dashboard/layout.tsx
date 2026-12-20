@@ -78,7 +78,7 @@ export default function DashboardLayout({
                 <div className="flex items-center gap-2 truncate">
                     <span className="flex-shrink-0">🇮🇳</span>
                     <span className="font-semibold tracking-wide truncate">MargRakshak Central Command</span>
-                    <span className="hidden lg:inline text-primary-200">| Ministry of Road Transport &amp; Highways, Govt. of India</span>
+                    <span className="hidden lg:inline text-primary-200">| Road Infrastructure Safety Operations</span>
                 </div>
                 <div className="flex items-center gap-4 text-[11px] flex-shrink-0">
                     <a

@@ -221,7 +221,7 @@ export default function LoginPage() {
 
                 {/* Footer copyright */}
                 <div className="text-center pt-2 pb-1 text-[11px] text-gov-400">
-                    © 2026 MargRakshak • Ministry of Road Transport &amp; Highways
+                    © 2026 MargRakshak • Road Safety Command Portal
                 </div>
             </div>
 
@@ -255,7 +255,7 @@ export default function LoginPage() {
                     </div>
 
                     <div className="inline-block bg-white/10 text-white/90 text-xs font-semibold px-4 py-1.5 rounded-full mb-3 border border-white/20 uppercase tracking-widest">
-                        Government Operations Portal
+                        Civic Operations Portal
                     </div>
 
                     <h2 className="text-3xl xl:text-4xl font-black text-white mb-3 leading-tight">
@@ -305,7 +305,7 @@ export default function LoginPage() {
                     </div>
 
                     <div className="mt-6 text-xs text-primary-200 opacity-80">
-                        Ministry of Road Transport &amp; Highways • Government of India
+                        MargRakshak • Road Infrastructure Safety Operations
                     </div>
                 </motion.div>
             </div>

@@ -49,11 +49,11 @@ export default function HomePage() {
     return (
         <div className="min-h-screen bg-gov-50 dark:bg-gov-950 font-sans">
 
-            {/* ── Government Notice Bar ── */}
+            {/* ── Civic Platform Notice Bar ── */}
             <div className="gov-notice-bar text-white text-[11px] sm:text-xs py-1.5 px-3 sm:px-4 flex items-center justify-center gap-1.5 sm:gap-2 text-center overflow-hidden">
                 <span className="flex-shrink-0">🇮🇳</span>
                 <span className="truncate sm:whitespace-normal font-medium tracking-wide">
-                    An initiative of Ministry of Road Transport &amp; Highways, Govt. of India
+                    MargRakshak Civic Road Safety &amp; Hazard Reporting Platform
                 </span>
                 <span className="flex-shrink-0">🇮🇳</span>
             </div>
@@ -169,7 +169,7 @@ export default function HomePage() {
                         >
                             <div className="inline-flex items-center gap-2 bg-white/10 text-white/90 text-xs font-semibold px-4 py-2 rounded-full mb-6 border border-white/20 tracking-widest uppercase">
                                 <span className="w-2 h-2 bg-accent-400 rounded-full animate-pulse" />
-                                Government of India Initiative
+                                Civic Road Safety Initiative
                             </div>
                             <h1 className="text-4xl md:text-5xl lg:text-6xl font-extrabold text-white leading-tight mb-6">
                                 Make Our Roads<br />
@@ -382,7 +382,7 @@ export default function HomePage() {
                                 </div>
                             </div>
                             <p className="text-gov-400 text-sm leading-relaxed max-w-xs">
-                                A Government of India initiative enabling citizens to report road hazards and ensure safer roads across the nation.
+                                A civic road safety platform enabling citizens to report road hazards and help build safer roads across India.
                             </p>
                         </div>
 
@@ -414,10 +414,10 @@ export default function HomePage() {
 
                     <div className="border-t border-gov-700 pt-8 flex flex-col md:flex-row justify-between items-center gap-4">
                         <p className="text-gov-500 text-sm">
-                            © 2026 MargRakshak. All rights reserved. A Government of India initiative.
+                            © 2026 MargRakshak. All rights reserved. Civic Road Safety Initiative.
                         </p>
                         <p className="text-gov-600 text-xs">
-                            Ministry of Road Transport &amp; Highways | Govt. of India
+                            MargRakshak • सड़क सुरक्षा Platform
                         </p>
                     </div>
                 </div>
