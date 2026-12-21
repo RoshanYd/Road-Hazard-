@@ -74,7 +74,7 @@ router.post('/register', validate(userRegistrationSchema), async (req, res) => {
         const { name, phone, password } = req.body;
         const email = req.body.email.trim().toLowerCase();
 
-        // Check if user already exists (email)
+        // Check if user already exists (email must always be unique)
         const existingUser = await db.query('SELECT id FROM users WHERE LOWER(email) = $1', [email]);
         if (existingUser.rows.length > 0) {
             return res.status(400).json({
@@ -82,18 +82,6 @@ router.post('/register', validate(userRegistrationSchema), async (req, res) => {
                 field: 'email',
                 message: 'An account with this email already exists. Please sign in.',
             });
-        }
-
-        // Check if phone already registered
-        if (phone) {
-            const existingPhone = await db.query('SELECT id FROM users WHERE phone = $1', [phone]);
-            if (existingPhone.rows.length > 0) {
-                return res.status(400).json({
-                    success: false,
-                    field: 'phone',
-                    message: 'An account with this phone number already exists.',
-                });
-            }
         }
 
         let user;
