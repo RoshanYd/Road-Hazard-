@@ -48,9 +48,9 @@ module.exports = {
     ? {
       connectionString: process.env.DATABASE_URL,
       ssl: { rejectUnauthorized: false },
-      max: 20,
+      max: parseInt(process.env.DB_POOL_MAX || '8'),
       idleTimeoutMillis: 30000,
-      connectionTimeoutMillis: 5000,
+      connectionTimeoutMillis: 15000,
     }
     : {
       host: process.env.DB_HOST || 'localhost',

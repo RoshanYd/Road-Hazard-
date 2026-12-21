@@ -34,6 +34,9 @@ uploads/*
 logs/
 *.log
 
+# Test coverage
+coverage/
+
 # IDE
 .vscode/
 .idea/
